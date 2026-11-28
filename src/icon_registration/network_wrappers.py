@@ -50,12 +50,17 @@ class RegistrationModule(nn.Module):
     def assign_identity_map(self, input_shape, parents_identity_map=None):
         self.input_shape = np.array(input_shape)
         self.input_shape[0] = 1
-        self.spacing = 1.0 / (self.input_shape[2::] - 1)
+        # python floats, not a numpy array: torch.compile turns a numpy attribute into a CPU tensor
+        # input, which inductor then fuses into CUDA kernels (crash). Every use only indexes it.
+        self.spacing = tuple(float(s) for s in 1.0 / (self.input_shape[2::] - 1))
 
         # if parents_identity_map is not None:
         #    self.identity_map = parents_identity_map
         # else:
-        _id = identity_map_multiN(self.input_shape, self.spacing)
+        # float64 numpy spacing here, as before: with python floats numpy rounds the identity map
+        # differently (1 ulp), and at near-identity transforms that flips grid_sample's gradient
+        # at voxel centres (1.6% different first-step gradients on noise images)
+        _id = identity_map_multiN(self.input_shape, np.array(self.spacing))
         self.register_buffer("identity_map", torch.from_numpy(_id), persistent=False)
 
         if self.downscale_factor != 1:
